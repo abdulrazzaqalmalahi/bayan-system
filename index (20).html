@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>حضور معهد بيان</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--tx:#1a1d21;--mut:#667085;--ac:#0f766e;--ok:#15803d;--bad:#b91c1c;--bd:#e3e7ec}
+@media(prefers-color-scheme:dark){:root{--bg:#101317;--card:#1a1e24;--tx:#eef0f3;--mut:#9aa4b2;--ac:#2dd4bf;--ok:#4ade80;--bad:#f87171;--bd:#2b313a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.6 system-ui,"Segoe UI",Tahoma,sans-serif}
+main{max-width:560px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:18px;margin-bottom:14px}
+h1{font-size:20px;margin:0 0 6px}h2{font-size:16px;margin:0 0 10px}
+.mut{color:var(--mut);font-size:14px}.ok{color:var(--ok)}.bad{color:var(--bad)}
+.big{font-size:56px;text-align:center;line-height:1.2}.c{text-align:center}
+button,select{font:inherit;border-radius:10px;border:1px solid var(--bd);padding:10px 14px;background:var(--card);color:var(--tx);width:100%;margin-top:8px}
+button.p{background:var(--ac);color:#fff;border-color:var(--ac);font-weight:600}
+button.d{color:var(--bad);border-color:var(--bad)}button:disabled{opacity:.5}
+.row{display:flex;gap:8px}.row>*{flex:1}
+label.m{display:flex;gap:8px;align-items:center;padding:10px;border:1px solid var(--bd);border-radius:10px;margin-top:8px}
+#qr{display:flex;justify-content:center;padding:12px;background:#fff;border-radius:12px;margin:10px 0}
+.cnt{font-size:34px;font-weight:700;text-align:center}
+ul{list-style:none;margin:0;padding:0}li{padding:8px 0;border-bottom:1px solid var(--bd);display:flex;gap:10px;align-items:center}
+li:last-child{border:0}li .t{margin-inline-start:auto;color:var(--mut);font-size:13px}
+</style>
+</head>
+<body>
+<main id="app"><div class="card c mut">جارٍ التحميل…</div></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+const SUPABASE_URL = 'https://hdmjnuwymucrjzbmwlqx.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_ij37d2XpCwEClKUoUU_cjw_rbfNmco-';
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const app = document.getElementById('app');
+const qs = new URLSearchParams(location.search);
+const BASE = location.origin + location.pathname;
+
+// ---------- أدوات ----------
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+  }
+  kids.flat().forEach(c => e.append(c instanceof Node ? c : document.createTextNode(c ?? '')));
+  return e;
+}
+const put = (...nodes) => app.replaceChildren(...nodes);
+const card = (...k) => h('div', { class: 'card' }, ...k);
+const logout = () => h('button', { onclick: async () => { await db.auth.signOut(); location.href = BASE; } }, 'تسجيل الخروج / تبديل الحساب');
+const fmt = t => t ? new Date(t).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }) : '';
+
+// ---------- الدخول ----------
+function login(auto) {
+  const go = () => db.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.href.split('#')[0] } });
+  if (auto) { put(card(h('div', { class: 'c mut' }, 'جارٍ تحويلك لتسجيل الدخول…'))); return go(); }
+  put(card(h('h1', {}, 'نظام الحضور — معهد بيان'), h('p', { class: 'mut' }, 'سجّل الدخول ببريدك المؤسسي.'),
+    h('button', { class: 'p', onclick: go }, 'الدخول بحساب جوجل')));
+}
+
+async function main() {
+  const { data: { session } } = await db.auth.getSession();
+  if (!session) return login(!!qs.get('s') && !qs.get('error'));
+  const { data: me } = await db.rpc('whoami');
+  if (qs.get('s')) return student(me);
+  if (me && (me.role === 'admin' || me.role === 'lecturer')) return teacher(me);
+  put(card(h('h1', { class: 'bad' }, 'هذا الحساب غير مسجّل'), h('p', { class: 'mut' }, (me && me.email) || ''),
+    h('p', {}, 'افتح رابط الحضور الذي يعرضه الأستاذ. إن كان حسابك هذا صحيحًا فتواصل مع الإدارة.'), logout()));
+}
+
+// ---------- صفحة الطالب ----------
+const MSG = {
+  DUPLICATE: ['✔', 'ok', 'سبق تسجيل حضورك'],
+  NOT_ENROLLED: ['✖', 'bad', 'أنت غير مسجّل في هذه المادة'],
+  BAD_TOKEN: ['⏱', 'bad', 'انتهت صلاحية الرابط أو الرمز غير صحيح. اطلب من الأستاذ رابطًا جديدًا.'],
+  CLOSED: ['🔒', 'bad', 'هذه الجلسة مغلقة'],
+  BAD_SESSION: ['✖', 'bad', 'الجلسة غير موجودة'],
+  NOT_STUDENT: ['✖', 'bad', 'حسابك غير موجود في سجل الطلاب. تأكد أنك دخلت ببريدك المؤسسي.'],
+  BAD_DOMAIN: ['✖', 'bad', 'استخدم بريد المعهد الرسمي'],
+};
+async function student() {
+  put(card(h('div', { class: 'c mut' }, 'جارٍ تسجيل حضورك…')));
+  const { data, error } = await db.rpc('check_in', { p_session: qs.get('s'), p_token: qs.get('t') || '', p_kind: qs.get('k') || 'in' });
+  history.replaceState(null, '', BASE);
+  if (error || !data) return put(card(h('div', { class: 'big' }, '⚠'), h('h1', { class: 'c bad' }, 'تعذّر الاتصال'), h('p', { class: 'c mut' }, 'أعد فتح الرابط.')));
+  if (data.ok && data.code === 'OK')
+    return put(card(h('div', { class: 'big ok' }, '✔'), h('h1', { class: 'c ok' }, 'تم تسجيل حضورك'), h('p', { class: 'c' }, data.name), h('p', { class: 'c mut' }, 'الساعة ' + data.time)));
+  const [ic, cl, tx] = MSG[data.code] || ['✖', 'bad', 'حدث خطأ غير متوقع'];
+  put(card(h('div', { class: 'big ' + cl }, ic), h('h1', { class: 'c ' + cl }, tx),
+    data.code === 'DUPLICATE' ? h('p', { class: 'c mut' }, data.name + ' — الساعة ' + data.time) : '', logout()));
+}
+
+// ---------- شاشة الأستاذ / الإدارة ----------
+async function teacher(me) {
+  const { data: open } = await db.from('sessions').select('id,course_name,checkin_token,checkin_until,mode_in')
+    .eq('status', 'OPEN').order('id', { ascending: false });
+  if (open && open.length) return live(me, open[0]);
+  const { data: courses } = await db.rpc('my_courses');
+  const sel = h('select', {}, h('option', { value: '' }, 'اختر المادة…'), (courses || []).map(c => h('option', { value: c }, c)));
+  let mode = 'مباشر';
+  const radio = v => h('label', { class: 'm' }, h('input', { type: 'radio', name: 'mode', ...(v === mode ? { checked: '' } : {}), onchange: () => mode = v }), v === 'مباشر' ? 'مباشر (في القاعة)' : 'عن بُعد (أونلاين)');
+  const err = h('p', { class: 'bad' });
+  const btn = h('button', { class: 'p', onclick: async () => {
+    if (!sel.value) { err.textContent = 'اختر المادة أولًا.'; return; }
+    btn.disabled = true;
+    const { data, error } = await db.rpc('open_session', { p_course: sel.value, p_room: '', p_mode: mode });
+    if (error) { err.textContent = error.message; btn.disabled = false; return; }
+    teacher(me);
+  } }, 'فتح جلسة الحضور');
+  put(card(h('h1', {}, 'مرحبًا ' + (me.name || '')), h('p', { class: 'mut' }, 'افتح جلسة حضور لمحاضرتك.'), sel, radio('مباشر'), radio('عن بُعد'), err, btn), card(logout()));
+}
+
+function live(me, s) {
+  const link = `${BASE}?s=${encodeURIComponent(s.id)}&t=${encodeURIComponent(s.checkin_token)}`;
+  const qr = h('div', { id: 'qr' });
+  const cnt = h('div', { class: 'cnt' }, '…'), left = h('div', { class: 'c mut' });
+  const inBox = h('ul'), outBox = h('ul'), selected = new Set(), markBtn = h('button', { class: 'p', disabled: '' }, 'تحضير المحدّدين يدويًا');
+  const copy = h('button', { onclick: async () => { await navigator.clipboard.writeText(link); copy.textContent = 'تم النسخ ✔'; setTimeout(() => copy.textContent = 'نسخ رابط الحضور (للأونلاين)', 1500); } }, 'نسخ رابط الحضور (للأونلاين)');
+  put(card(h('h1', {}, s.course_name), h('div', { class: 'mut' }, s.mode_in || ''), qr, left, copy),
+      card(cnt, h('div', { class: 'c mut' }, 'حضروا حتى الآن')),
+      card(h('h2', {}, 'الحاضرون'), inBox), card(h('h2', {}, 'لم يحضروا بعد'), outBox, markBtn),
+      card(h('button', { class: 'd', onclick: close }, 'إغلاق الجلسة')));
+  new QRCode(qr, { text: link, width: 240, height: 240 });
+
+  const tick = () => {
+    const ms = new Date(s.checkin_until) - Date.now();
+    left.textContent = ms > 0 ? `الرابط صالح لمدة ${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}` : 'انتهت صلاحية الرابط. أغلق الجلسة وافتح جلسة جديدة إن لزم.';
+    left.className = 'c ' + (ms > 0 ? 'mut' : 'bad');
+  };
+  tick(); const t1 = setInterval(tick, 1000);
+
+  async function load() {
+    const { data, error } = await db.rpc('session_roster', { p_session: s.id });
+    if (error || !data) return;
+    const inn = data.filter(r => r.checked_in).sort((a, b) => new Date(b.checkin_at) - new Date(a.checkin_at));
+    const out = data.filter(r => !r.checked_in);
+    cnt.textContent = `${inn.length} من ${data.length}`;
+    inBox.replaceChildren(...inn.map(r => h('li', {}, h('span', { class: 'ok' }, '✔'), r.full_name, h('span', { class: 't' }, fmt(r.checkin_at) + (r.checkin_method === 'يدوي' ? ' • يدوي' : '')))));
+    outBox.replaceChildren(...out.map(r => h('li', {}, h('input', { type: 'checkbox', ...(selected.has(r.email) ? { checked: '' } : {}), onchange: e => { e.target.checked ? selected.add(r.email) : selected.delete(r.email); markBtn.disabled = !selected.size; } }),
+      r.full_name, h('span', { class: 't' }, r.percent == null ? '' : 'نسبته ' + r.percent + '%'))));
+  }
+  let deb; const kick = () => { clearTimeout(deb); deb = setTimeout(load, 250); };
+  load(); const t2 = setInterval(load, 15000);
+  const ch = db.channel('att-' + s.id).on('postgres_changes', { event: '*', schema: 'public', table: 'attendance', filter: 'session_id=eq.' + s.id }, kick).subscribe();
+
+  markBtn.onclick = async () => {
+    markBtn.disabled = true;
+    await db.rpc('manual_mark', { p_session: s.id, p_emails: [...selected] });
+    selected.clear(); load();
+  };
+  async function close() {
+    if (!confirm('إغلاق الجلسة؟ لن يستطيع أحد التسجيل بعدها.')) return;
+    const { data } = await db.rpc('close_session', { p_session: s.id });
+    clearInterval(t1); clearInterval(t2); db.removeChannel(ch);
+    if (data && data.deleted) alert('لم يحضر أحد، فحُذفت الجلسة تلقائيًا.');
+    teacher(me);
+  }
+}
+
+db.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT') login(false); });
+main();
+</script>
+</body>
+</html>
